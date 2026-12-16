@@ -230,6 +230,9 @@
               0 0 1 0 0
              -8 -8 -8 23.5 0" />
           </filter>
+          <filter id="sole-shadow-blur" x="-30%" y="-80%" width="160%" height="260%">
+            <feGaussianBlur stdDeviation="3" />
+          </filter>
           <clipPath id="clip-waist-upper"><rect width="750" height="540" /></clipPath>
           <clipPath id="clip-waist-lower"><rect y="510" width="750" height="490" /></clipPath>
         </defs>
@@ -237,8 +240,11 @@
         <!-- Layer 0: Gym Background -->
         <image id="img-bg" href="./bg.jpg" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
 
-        <!-- Dynamic Ground Shadow -->
-        <ellipse id="ground-shadow" cx="300" cy="905" rx="122" ry="18" fill="rgba(0,0,0,0.32)" />
+        <!-- Two soft contact shadows, pinned below the actual shoes. -->
+        <g fill="#2b2020" filter="url(#sole-shadow-blur)">
+          <ellipse id="shadow-left" cx="213" cy="890" rx="32" ry="4.5" opacity="0.29" />
+          <ellipse id="shadow-right" cx="379" cy="914" rx="39" ry="5" opacity="0.30" />
+        </g>
 
         <!-- Lower body cut from the shared torso image. -->
         <g id="rig-legs">
@@ -668,18 +674,6 @@
     });
     document.getElementById('file-input').addEventListener('change', (e) => handleFiles(e.target.files));
 
-    // Snappy Asymmetric Head-Bop Easing Curve (fast attack into nod, smooth deceleration at peak)
-    function snappyBopCurve(beatFrac) {
-      const t = ((beatFrac % 1) + 1) % 1;
-      if (t < 0.28) {
-        const u = t / 0.28;
-        return Math.sin(u * Math.PI * 0.5) ** 1.35;
-      } else {
-        const u = (t - 0.28) / 0.72;
-        return Math.cos(u * Math.PI * 0.5) ** 1.7;
-      }
-    }
-
     function svgTransform(pivot, rotDeg = 0, tx = 0, ty = 0, sx = 1, sy = 1) {
       return `translate(${(pivot.x + tx).toFixed(2)}, ${(pivot.y + ty).toFixed(2)}) ` + `rotate(${rotDeg.toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) ` +
              `translate(${(-pivot.x).toFixed(2)},${(-pivot.y).toFixed(2)})`;
@@ -696,8 +690,11 @@
     }
 
     // Pointer tracking relative to head center
-    window.addEventListener('pointermove', (e) => {
-      const rect = document.getElementById('rig-svg').getBoundingClientRect();
+    const svgStage = document.getElementById('rig-svg');
+    svgStage.addEventListener('pointerleave', () => { state.pointerX = state.pointerY = 0; });
+    svgStage.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const rect = svgStage.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
       state.pointerX = Math.max(-1, Math.min(1, nx));
@@ -705,24 +702,26 @@
     });
 
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    // Four-beat loop: ready, load into a crouch, lift the racket, recover.
-    // Columns: beat, hip shift, hip drop, torso lean, racket arm rotation bias.
+    // Eight half-beat poses. Numbers are small on purpose: the camera pose is
+    // already an overhead reach, not an upright stance from which to fake a deep squat.
+    // Each pose is hip shift, hip drop, torso lean, racket forearm rotation.
     const prepPoses = [
-      [0,    0,  0,  0,   0],
-      [0.8, -9, 17, -3,   7],
-      [1.5, -3,  9, -1,   2],
-      [2.1, 11, -4,  4, -17],
-      [2.7,  6, 13,  2,  -8],
-      [3.3, -4,  8, -2,   3],
-      [4,    0,  0,  0,   0]
+      [ 0,  0,   0,  0], [-2,  2, -0.7,  2],
+      [-4,  4,  -1,  3], [-1,  2, -0.4, -1],
+      [ 4, -1, 1.1, -8], [ 5,  0,  1.5,-10],
+      [ 2,  2, 0.6, -4], [-1,  1, -0.4,  1]
     ];
     function samplePrep(beat) {
-      const phase = ((beat % 4) + 4) % 4;
-      const next = prepPoses.findIndex(pose => pose[0] > phase);
-      const a = prepPoses[next - 1], b = prepPoses[next];
-      const u = (phase - a[0]) / (b[0] - a[0]);
-      const ease = u * u * (3 - 2 * u);
-      return a.slice(1).map((v, i) => v + (b[i + 1] - v) * ease);
+      const cursor = (((beat % 4) + 4) % 4) * 2;
+      const i = Math.floor(cursor), t = cursor - i;
+      const at = (j) => prepPoses[(j + 8) % 8];
+      const [a,b,c,d] = [at(i-1),at(i),at(i+1),at(i+2)];
+      // Cyclic Catmull-Rom gives continuous speed, including at the loop seam.
+      return b.map((v,k) => {
+        const m = 0.5 * (c[k] - a[k]), n = 0.5 * (d[k] - v);
+        const t2 = t*t, t3 = t2*t;
+        return (2*t3-3*t2+1)*v + (t3-2*t2+t)*m + (3*t2-2*t3)*c[k] + (t3-t2)*n;
+      });
     }
 
     function groundedLegMatrix(shift, drop) {
@@ -743,43 +742,38 @@
     function bindRig(root) {
       return Object.fromEntries([
         'rig-legs', 'rig-torso', 'rig-head', 'rig-back-shoulder', 'rig-back-elbow',
-        'rig-front-shoulder', 'rig-front-elbow', 'ground-shadow'
+        'rig-front-shoulder', 'rig-front-elbow', 'shadow-left', 'shadow-right'
       ].map(id => [id, root.querySelector('#' + id)]));
     }
 
-    const svgStage = document.getElementById('rig-svg');
     const previewRig = bindRig(svgStage);
 
     function renderPose(rig, beat, bop, sway, pointerX = 0, pointerY = 0) {
       const omega = beat * Math.PI * 2;
-      // Shift the hips and jersey together without sliding the shoes.
-      const [shift, drop, lean, racket] = samplePrep(beat);
-      const torsoPulse = snappyBopCurve(beat);
+      // Nearly rigid upper body avoids changing body proportions. At the waist,
+      // the lower plate follows the same position, but the shoes do not slide.
+      const [shift, drop, lean] = samplePrep(beat);
       const torsoShiftX = shift * bop;
-      const torsoDropY = (drop + 4 * torsoPulse) * bop;
-      const torsoTilt = lean * bop + pointerX * 2;
-      const torsoScaleY = 1 - torsoPulse * 0.012 * bop;
-      const torsoScaleX = 1 + torsoPulse * 0.008 * bop;
-
+      const torsoDropY = drop * bop;
+      const torsoTilt = lean * bop + pointerX * 0.65;
+      const torsoScaleX = 1, torsoScaleY = 1;
       rig['rig-legs'].setAttribute('transform', 'matrix(' + groundedLegMatrix(torsoShiftX, torsoDropY).map(n => n.toFixed(6)).join(' ') + ')');
-      rig['rig-torso'].setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY));
-      rig['ground-shadow'].setAttribute('rx', (122 + 4 * torsoPulse * bop).toFixed(1));
+      rig['rig-torso'].setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY));
+      rig['shadow-left'].setAttribute('opacity', (0.29 - 0.006 * torsoShiftX).toFixed(3));
+      rig['shadow-right'].setAttribute('opacity', (0.30 + 0.006 * torsoShiftX).toFixed(3));
 
-      // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
-      const headPulse = snappyBopCurve(beat - 0.11);
-      const headNodDeg = headPulse * 6 * bop + (pointerX * 9.5 + pointerY * 4.5);
-      const headBobY = headPulse * 4 * bop + pointerY * 3;
-      const headShiftX = pointerX * 4.5;
+      // Keep the gaze up and the extended arm steady while the racket hand follows through.
+      const headNodDeg = 0.6 * bop * Math.sin(omega/2 - 0.7) - 0.48 * torsoTilt + pointerX * 3 + pointerY * 1.2;
+      const headBobY = 0.35 * bop * Math.sin(omega/2 - 0.7);
+      const headShiftX = pointerX;
       rig['rig-head'].setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
 
-      // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
-      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 3.5 * sway + racket * 0.26 * sway - torsoPulse * 1.5 * bop;
-      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 6.5 * sway;
+      const backShoulderDeg = (-0.5 * lean + 0.8 * Math.sin(omega/2 - 0.2)) * sway;
+      const backElbowDeg = 1.3 * Math.sin(omega/2 - 0.55) * sway;
+      const frontShoulderDeg = samplePrep(beat + 0.17)[3] * 0.28 * sway;
+      const frontElbowDeg = samplePrep(beat - 0.10)[3] * sway;
       rig['rig-back-shoulder'].setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
       rig['rig-back-elbow'].setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
-
-      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 3.2 * sway + racket * 0.60 * sway;
-      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 4.5 * sway + samplePrep(beat - 0.16)[3] * 1.25 * sway;
       rig['rig-front-shoulder'].setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
       rig['rig-front-elbow'].setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
 
