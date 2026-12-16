@@ -114,6 +114,7 @@
     body.hud-hidden header,
     body.hud-hidden #controls { display: none; }
     body.hud-hidden #stage-wrap { padding: 0; }
+    body.hud-hidden #drop-banner { display: none; }
     body.hud-hidden #rig-svg { border-radius: 0; height: 100vh; width: auto; }
 
     .section-title {
@@ -211,15 +212,17 @@
               0 0 1 0 0
              -8 -8 -8 23.5 0" />
           </filter>
+          <clipPath id="clip-waist-upper"><rect width="750" height="540" /></clipPath>
+          <clipPath id="clip-waist-lower"><rect y="510" width="750" height="490" /></clipPath>
         </defs>
 
         <!-- Layer 0: Gym Background -->
         <image id="img-bg" href="./bg.jpg" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
 
         <!-- Dynamic Ground Shadow -->
-        <ellipse id="ground-shadow" cx="315" cy="898" rx="145" ry="18" fill="rgba(0,0,0,0.32)" />
+        <ellipse id="ground-shadow" cx="300" cy="905" rx="122" ry="18" fill="rgba(0,0,0,0.32)" />
 
-        <!-- Grounded Lower Body (Shorts, Legs & Sneakers planted at y=895) -->
+        <!-- Lower body cut from the shared torso image. -->
         <g id="rig-legs">
           <image id="img-legs" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
         </g>
@@ -339,7 +342,8 @@
 
     // Anatomical Joint Pivot Coordinates in 750x1000 Space
     const PIVOTS = {
-      ankles:        { x: 312, y: 895 },
+      leftSole:      { x: 213, y: 886 },
+      rightSole:     { x: 379, y: 914 },
       torso:         { x: 368, y: 508 },
       head:          { x: 375, y: 266 },
       backShoulder:  { x: 452, y: 284 },
@@ -510,12 +514,17 @@
         if (kc) {
           elUpper.removeAttribute('filter');
           elLegs.removeAttribute('filter');
-          // Legs (under-layer, below y=512) & Upper Jersey (over-layer, above y=515)
-          elLegs.setAttribute('href', sliceJoint(kc, 368, 514, 368, 500, false, 16));
-          elUpper.setAttribute('href', sliceJoint(kc, 368, 514, 368, 522, true, 4));
+          elLegs.removeAttribute('clip-path');
+          elUpper.removeAttribute('clip-path');
+          // Opposite-facing masks overlap across the jersey hem and shorts.
+          elLegs.setAttribute('href', sliceJoint(kc, 368, 510, 368, 522, false));
+          elUpper.setAttribute('href', sliceJoint(kc, 368, 522, 368, 534, true, 14));
         } else {
-          elUpper.setAttribute('filter', 'url(#white-key-fallback)');
-          elUpper.setAttribute('href', rawImages.torso.src);
+          for (const [el, clip] of [[elUpper, 'upper'], [elLegs, 'lower']]) {
+            el.setAttribute('filter', 'url(#white-key-fallback)');
+            el.setAttribute('clip-path', 'url(#clip-waist-' + clip + ')');
+            el.setAttribute('href', rawImages.torso.src);
+          }
         }
       }
 
@@ -683,17 +692,51 @@
       state.pointerY = Math.max(-1, Math.min(1, ny));
     });
 
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    // Four-beat loop: ready, load into a crouch, lift the racket, recover.
+    // Columns: beat, hip shift, hip drop, torso lean, racket arm rotation bias.
+    const prepPoses = [
+      [0,    0,  0,  0,   0],
+      [0.8, -9, 17, -3,   7],
+      [1.5, -3,  9, -1,   2],
+      [2.1, 11, -4,  4, -17],
+      [2.7,  6, 13,  2,  -8],
+      [3.3, -4,  8, -2,   3],
+      [4,    0,  0,  0,   0]
+    ];
+    function samplePrep(beat) {
+      const phase = ((beat % 4) + 4) % 4;
+      const next = prepPoses.findIndex(pose => pose[0] > phase);
+      const a = prepPoses[next - 1], b = prepPoses[next];
+      const u = (phase - a[0]) / (b[0] - a[0]);
+      const ease = u * u * (3 - 2 * u);
+      return a.slice(1).map((v, i) => v + (b[i + 1] - v) * ease);
+    }
+
+    function groundedLegMatrix(shift, drop) {
+      const left = PIVOTS.leftSole, right = PIVOTS.rightSole, hip = PIVOTS.torso;
+      const slope = (right.y - left.y) / (right.x - left.x);
+      const intercept = left.y - slope * left.x;
+      const height = slope * hip.x + intercept - hip.y;
+      // Apply full displacement at the hip and zero at either shoe contact.
+      const x = shift / height, y = drop / height;
+      return [1 + x * slope, y * slope, -x, 1 - y, x * intercept, y * intercept];
+    }
+
     // Coordinated requestAnimationFrame Motion Engine
     let lastTime = performance.now();
     let beatAccum = 0;
     let fpsFrames = 0, fpsTimer = 0;
 
     function animate(now) {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
       lastTime = now;
 
       beatAccum += dt * (state.bpm / 60);
-      const omega = beatAccum * Math.PI * 2;
+      const motion = reducedMotion.matches ? 0 : 1;
+      const beat = motion ? beatAccum : 0;
+      const omega = beat * Math.PI * 2;
+      const bop = state.bop * motion, sway = state.sway * motion;
 
       // Smooth cursor damping
       const targetX = state.mouseFollow ? state.pointerX : 0;
@@ -701,41 +744,41 @@
       state.smoothPtrX += (targetX - state.smoothPtrX) * Math.min(1, dt * 8);
       state.smoothPtrY += (targetY - state.smoothPtrY) * Math.min(1, dt * 8);
 
-      // 1. Torso Bounce & Grounded Knee Flex
-      const torsoPulse = snappyBopCurve(beatAccum);
-      const torsoDropY = torsoPulse * 11 * state.bop;
-      const torsoTilt = Math.sin(omega * 0.5) * 2.1 * state.bop + state.smoothPtrX * 2.0;
-      const torsoScaleY = 1 - torsoPulse * 0.022 * state.bop;
-      const torsoScaleX = 1 + torsoPulse * 0.012 * state.bop;
+      // Shift the hips and jersey together without sliding the shoes.
+      const [shift, drop, lean, racket] = samplePrep(beat);
+      const torsoPulse = snappyBopCurve(beat);
+      const torsoShiftX = shift * bop;
+      const torsoDropY = (drop + 4 * torsoPulse) * bop;
+      const torsoTilt = lean * bop + state.smoothPtrX * 2 * motion;
+      const torsoScaleY = 1 - torsoPulse * 0.012 * bop;
+      const torsoScaleX = 1 + torsoPulse * 0.008 * bop;
 
-      const legScaleY = 1 - torsoPulse * 0.026 * state.bop;
-      const legScaleX = 1 + torsoPulse * 0.010 * state.bop;
-      gLegs.setAttribute('transform', svgTransform(PIVOTS.ankles, 0, 0, 0, legScaleX, legScaleY));
-      gTorso.setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, 0, torsoDropY, torsoScaleX, torsoScaleY));
-      groundShadow.setAttribute('rx', (145 + torsoPulse * 12 * state.bop).toFixed(1));
+      gLegs.setAttribute('transform', 'matrix(' + groundedLegMatrix(torsoShiftX, torsoDropY).map(n => n.toFixed(6)).join(' ') + ')');
+      gTorso.setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY));
+      groundShadow.setAttribute('rx', (122 + 4 * torsoPulse * bop).toFixed(1));
 
       // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
-      const headPulse = snappyBopCurve(beatAccum - 0.11);
-      const headNodDeg = headPulse * 8.5 * state.bop + state.smoothPtrX * 9.5 + state.smoothPtrY * 4.5;
-      const headBobY = headPulse * 5.0 * state.bop + state.smoothPtrY * 3.0;
-      const headShiftX = state.smoothPtrX * 4.5;
+      const headPulse = snappyBopCurve(beat - 0.11);
+      const headNodDeg = headPulse * 6 * bop + (state.smoothPtrX * 9.5 + state.smoothPtrY * 4.5) * motion;
+      const headBobY = headPulse * 4 * bop + state.smoothPtrY * 3 * motion;
+      const headShiftX = state.smoothPtrX * 4.5 * motion;
       gHead.setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
 
       // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
-      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 5.8 * state.sway - torsoPulse * 2.4 * state.bop;
-      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 7.5 * state.sway;
+      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 3.5 * sway + racket * 0.26 * sway - torsoPulse * 1.5 * bop;
+      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 6.5 * sway;
       gBackShoulder.setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
       gBackElbow.setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
 
-      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 6.4 * state.sway + torsoPulse * 2.0 * state.bop;
-      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 8.8 * state.sway;
+      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 3.2 * sway + racket * 0.60 * sway;
+      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 4.5 * sway + samplePrep(beat - 0.16)[3] * 1.25 * sway;
       gFrontShoulder.setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
       gFrontElbow.setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
 
       // Update Skeleton Debug View if enabled
       if (state.debug) {
         updateDebugSkeleton(
-          torsoTilt, torsoDropY, torsoScaleX, torsoScaleY,
+          torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
           headNodDeg, headShiftX, headBobY,
           backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg
         );
@@ -755,8 +798,8 @@
       requestAnimationFrame(animate);
     }
 
-    function updateDebugSkeleton(tRot, tY, tSX, tSY, hRot, hX, hY, bsRot, beRot, fsRot, feRot) {
-      const inTorso = (pt) => transformPt(pt, PIVOTS.torso, tRot, 0, tY, tSX, tSY);
+    function updateDebugSkeleton(tRot, tX, tY, tSX, tSY, hRot, hX, hY, bsRot, beRot, fsRot, feRot) {
+      const inTorso = (pt) => transformPt(pt, PIVOTS.torso, tRot, tX, tY, tSX, tSY);
 
       const pWaist = inTorso(PIVOTS.torso);
       const pNeck = inTorso(transformPt(PIVOTS.head, PIVOTS.head, hRot, hX, hY));
@@ -781,8 +824,8 @@
       setLine('bone-back-fore', pBE, pBH);
       setLine('bone-front-upper', pFS, pFE);
       setLine('bone-front-fore', pFE, pFH);
-      setLine('bone-leg-l', pWaist, { x: 225, y: 885 });
-      setLine('bone-leg-r', pWaist, { x: 385, y: 895 });
+      setLine('bone-leg-l', pWaist, PIVOTS.leftSole);
+      setLine('bone-leg-r', pWaist, PIVOTS.rightSole);
 
       const joints = [
         ['Waist', pWaist], ['Head Pivot', pNeck],
