@@ -47,7 +47,19 @@
       width: 8px; height: 8px; border-radius: 50%;
       background: #22c55e; box-shadow: 0 0 8px #22c55e;
     }
-    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    #btn-export-gif { white-space: nowrap; }
+    #btn-export-gif:disabled { opacity: .6; cursor: wait; }
+    #gif-export-status:empty { display: none; }
+    #gif-export-status {
+      position: absolute; left: 12px; bottom: 12px; z-index: 2;
+      max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 6px;
+      color: var(--text); background: #161b24; font-size: 12px;
+    }
+    @media (max-width: 650px) {
+      header { flex-wrap: wrap; gap: 8px; }
+      .header-actions { justify-content: flex-start; }
+    }
 
     button, .btn {
       background: rgba(255, 255, 255, 0.07);
@@ -115,6 +127,10 @@
     body.hud-hidden #controls { display: none; }
     body.hud-hidden #stage-wrap { padding: 0; }
     body.hud-hidden #drop-banner { display: none; }
+    body.hud-hidden.show-gif-export header { display: flex; position: absolute; right: 8px; top: 8px; padding: 0; background: none; border: none; }
+    body.hud-hidden.show-gif-export header .title-group,
+    body.hud-hidden.show-gif-export .header-actions > :not(#btn-export-gif) { display: none; }
+    body.hud-hidden.show-gif-export #btn-export-gif { background: #161b24; }
     body.hud-hidden #rig-svg { border-radius: 0; height: 100vh; width: auto; }
 
     .section-title {
@@ -196,12 +212,14 @@
     <div class="header-actions">
       <label class="btn" for="file-input">Load Custom Cutouts</label>
       <input id="file-input" type="file" accept="image/*" multiple hidden />
+      <button id="btn-export-gif" type="button" disabled>Download GIF</button>
       <button id="btn-hide-ui" title="Press H to toggle UI">Clean View (H)</button>
     </div>
   </header>
 
   <main>
     <div id="stage-wrap">
+      <div id="gif-export-status" role="status"></div>
       <svg id="rig-svg" viewBox="0 0 750 1000" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <!-- Fallback SVG filter if opened via local file:// protocol where canvas getImageData is restricted -->
@@ -378,9 +396,11 @@
     };
 
     // Check URL query (?ui=0 hides sidebar & header for clean Google Sites embed)
-    if (new URLSearchParams(window.location.search).get('ui') === '0') {
-      document.body.classList.add('hud-hidden');
-    }
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('ui') === '0') document.body.classList.add('hud-hidden');
+    if (query.get('gif') === '1') document.body.classList.add('show-gif-export');
+    const gifButton = document.getElementById('btn-export-gif');
+    const gifStatus = document.getElementById('gif-export-status');
 
     // Exterior Flood-Fill White Background Remover (preserves white socks & jersey stripes)
     function keyOutExteriorWhite(img, threshold) {
@@ -581,6 +601,8 @@
       ]);
       Object.assign(rawImages, { bg, back_arm, torso, head, front_arm });
       applyProcessedLayers();
+      if (Object.values(rawImages).every(Boolean)) gifButton.disabled = false;
+      else gifStatus.textContent = 'Some cutouts could not load. Refresh to enable GIF export.';
       setTimeout(() => { document.getElementById('drop-banner').style.opacity = '0'; }, 4500);
     }
 
@@ -673,16 +695,6 @@
       };
     }
 
-    // DOM References
-    const gLegs = document.getElementById('rig-legs');
-    const gTorso = document.getElementById('rig-torso');
-    const gHead = document.getElementById('rig-head');
-    const gBackShoulder = document.getElementById('rig-back-shoulder');
-    const gBackElbow = document.getElementById('rig-back-elbow');
-    const gFrontShoulder = document.getElementById('rig-front-shoulder');
-    const gFrontElbow = document.getElementById('rig-front-elbow');
-    const groundShadow = document.getElementById('ground-shadow');
-
     // Pointer tracking relative to head center
     window.addEventListener('pointermove', (e) => {
       const rect = document.getElementById('rig-svg').getBoundingClientRect();
@@ -728,6 +740,53 @@
     let beatAccum = 0;
     let fpsFrames = 0, fpsTimer = 0;
 
+    function bindRig(root) {
+      return Object.fromEntries([
+        'rig-legs', 'rig-torso', 'rig-head', 'rig-back-shoulder', 'rig-back-elbow',
+        'rig-front-shoulder', 'rig-front-elbow', 'ground-shadow'
+      ].map(id => [id, root.querySelector('#' + id)]));
+    }
+
+    const svgStage = document.getElementById('rig-svg');
+    const previewRig = bindRig(svgStage);
+
+    function renderPose(rig, beat, bop, sway, pointerX = 0, pointerY = 0) {
+      const omega = beat * Math.PI * 2;
+      // Shift the hips and jersey together without sliding the shoes.
+      const [shift, drop, lean, racket] = samplePrep(beat);
+      const torsoPulse = snappyBopCurve(beat);
+      const torsoShiftX = shift * bop;
+      const torsoDropY = (drop + 4 * torsoPulse) * bop;
+      const torsoTilt = lean * bop + pointerX * 2;
+      const torsoScaleY = 1 - torsoPulse * 0.012 * bop;
+      const torsoScaleX = 1 + torsoPulse * 0.008 * bop;
+
+      rig['rig-legs'].setAttribute('transform', 'matrix(' + groundedLegMatrix(torsoShiftX, torsoDropY).map(n => n.toFixed(6)).join(' ') + ')');
+      rig['rig-torso'].setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY));
+      rig['ground-shadow'].setAttribute('rx', (122 + 4 * torsoPulse * bop).toFixed(1));
+
+      // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
+      const headPulse = snappyBopCurve(beat - 0.11);
+      const headNodDeg = headPulse * 6 * bop + (pointerX * 9.5 + pointerY * 4.5);
+      const headBobY = headPulse * 4 * bop + pointerY * 3;
+      const headShiftX = pointerX * 4.5;
+      rig['rig-head'].setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
+
+      // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
+      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 3.5 * sway + racket * 0.26 * sway - torsoPulse * 1.5 * bop;
+      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 6.5 * sway;
+      rig['rig-back-shoulder'].setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
+      rig['rig-back-elbow'].setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
+
+      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 3.2 * sway + racket * 0.60 * sway;
+      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 4.5 * sway + samplePrep(beat - 0.16)[3] * 1.25 * sway;
+      rig['rig-front-shoulder'].setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
+      rig['rig-front-elbow'].setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
+
+      return { torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
+        headNodDeg, headShiftX, headBobY, backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg };
+    }
+
     function animate(now) {
       const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
       lastTime = now;
@@ -736,7 +795,6 @@
       const motion = reducedMotion.matches ? 0 : 1;
       const beat = motion ? beatAccum : 0;
       const omega = beat * Math.PI * 2;
-      const bop = state.bop * motion, sway = state.sway * motion;
 
       // Smooth cursor damping
       const targetX = state.mouseFollow ? state.pointerX : 0;
@@ -744,36 +802,12 @@
       state.smoothPtrX += (targetX - state.smoothPtrX) * Math.min(1, dt * 8);
       state.smoothPtrY += (targetY - state.smoothPtrY) * Math.min(1, dt * 8);
 
-      // Shift the hips and jersey together without sliding the shoes.
-      const [shift, drop, lean, racket] = samplePrep(beat);
-      const torsoPulse = snappyBopCurve(beat);
-      const torsoShiftX = shift * bop;
-      const torsoDropY = (drop + 4 * torsoPulse) * bop;
-      const torsoTilt = lean * bop + state.smoothPtrX * 2 * motion;
-      const torsoScaleY = 1 - torsoPulse * 0.012 * bop;
-      const torsoScaleX = 1 + torsoPulse * 0.008 * bop;
-
-      gLegs.setAttribute('transform', 'matrix(' + groundedLegMatrix(torsoShiftX, torsoDropY).map(n => n.toFixed(6)).join(' ') + ')');
-      gTorso.setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY));
-      groundShadow.setAttribute('rx', (122 + 4 * torsoPulse * bop).toFixed(1));
-
-      // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
-      const headPulse = snappyBopCurve(beat - 0.11);
-      const headNodDeg = headPulse * 6 * bop + (state.smoothPtrX * 9.5 + state.smoothPtrY * 4.5) * motion;
-      const headBobY = headPulse * 4 * bop + state.smoothPtrY * 3 * motion;
-      const headShiftX = state.smoothPtrX * 4.5 * motion;
-      gHead.setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
-
-      // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
-      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 3.5 * sway + racket * 0.26 * sway - torsoPulse * 1.5 * bop;
-      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 6.5 * sway;
-      gBackShoulder.setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
-      gBackElbow.setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
-
-      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 3.2 * sway + racket * 0.60 * sway;
-      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 4.5 * sway + samplePrep(beat - 0.16)[3] * 1.25 * sway;
-      gFrontShoulder.setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
-      gFrontElbow.setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
+      const { torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
+        headNodDeg, headShiftX, headBobY, backShoulderDeg, backElbowDeg,
+        frontShoulderDeg, frontElbowDeg } = renderPose(
+          previewRig, beat, state.bop * motion, state.sway * motion,
+          state.smoothPtrX * motion, state.smoothPtrY * motion
+        );
 
       // Update Skeleton Debug View if enabled
       if (state.debug) {
@@ -870,6 +904,94 @@
     });
     document.getElementById('inp-thresh').addEventListener('change', applyProcessedLayers);
 
+    function readAsDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function exportGif() {
+      const { bpm, bop, sway } = state;
+      const durationMs = 4 * 60000 / bpm;
+      const frames = Math.round(durationMs * 15 / 1000);
+      const width = 450, height = 600;
+      const stage = svgStage.cloneNode(true);
+      stage.querySelector('#debug-layer').remove();
+      stage.setAttribute('width', String(width));
+      stage.setAttribute('height', String(height));
+      const rig = bindRig(stage);
+      const { GIFEncoder, quantize, applyPalette } = await import('./gifenc-1.0.3.js');
+      // SVG images drawn to canvas cannot load external images, even same-origin ones.
+      // Inline the current assets into the detached copy so the export never changes the preview.
+      await Promise.all([...stage.querySelectorAll('image[href]')].map(async layer => {
+        const href = layer.getAttribute('href');
+        if (href.startsWith('data:')) return;
+        const response = await fetch(href);
+        if (!response.ok) throw new Error('Could not load a cutout for export.');
+        layer.setAttribute('href', await readAsDataUrl(await response.blob()));
+      }));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const xml = new XMLSerializer();
+      const gif = GIFEncoder();
+      let palette;
+      for (let i = 0; i < frames; i++) {
+        gifButton.textContent = 'Making GIF ' + Math.round(i / frames * 100) + '%';
+        renderPose(rig, i * 4 / frames, bop, sway);
+        const frameUrl = URL.createObjectURL(new Blob([xml.serializeToString(stage)], { type: 'image/svg+xml;charset=utf-8' }));
+        try {
+          const frame = new Image();
+          frame.src = frameUrl;
+          await frame.decode();
+          ctx.fillStyle = '#1a1e29';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(frame, 0, 0, width, height);
+        } finally {
+          URL.revokeObjectURL(frameUrl);
+        }
+        const { data } = ctx.getImageData(0, 0, width, height);
+        // One palette for the whole loop keeps the stationary gym from flickering.
+        if (!palette) palette = quantize(data, 256);
+        const indexed = applyPalette(data, palette);
+        const delay = 10 * (Math.round((i + 1) * durationMs / frames / 10)
+          - Math.round(i * durationMs / frames / 10));
+        gif.writeFrame(indexed, width, height, i ? { delay } : { palette, delay, repeat: 0 });
+      }
+
+      gif.finish();
+      const url = URL.createObjectURL(new Blob([gif.bytes()], { type: 'image/gif' }));
+      gifStatus.replaceChildren();
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'badminton-animation.gif';
+      link.textContent = 'Save GIF again';
+      link.style.color = 'inherit';
+      gifStatus.append('GIF ready. ', link);
+      link.click();
+      return url;
+    }
+
+    let lastGifUrl;
+    gifButton.addEventListener('click', async () => {
+      gifButton.disabled = true;
+      if (lastGifUrl) URL.revokeObjectURL(lastGifUrl);
+      gifStatus.textContent = 'Creating a looping GIF…';
+      try {
+        lastGifUrl = await exportGif();
+      } catch (error) {
+        console.error('GIF export failed:', error);
+        gifStatus.textContent = 'Could not make the GIF. Open this page directly and try again.';
+      } finally {
+        gifButton.disabled = false;
+        gifButton.textContent = 'Download GIF';
+      }
+    });
+
     // Tap Tempo
     const taps = [];
     document.getElementById('btn-tap').addEventListener('click', () => {
@@ -897,7 +1019,7 @@
     // Live GitHub Pages Auto-Reload Polling (refreshes tab/embed automatically when new commit deploys)
     let baselineVersion = null;
     setInterval(async () => {
-      if (!state.autoReload || window.location.protocol === 'file:') return;
+      if (!state.autoReload || gifButton.disabled || window.location.protocol === 'file:') return;
       try {
         const res = await fetch(window.location.href.split('?')[0] + '?_t=' + Date.now(), {
           method: 'HEAD',
