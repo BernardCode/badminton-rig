@@ -131,6 +131,13 @@
     body.hud-hidden.show-gif-export #btn-export-gif { background: #161b24; }
     body.hud-hidden #rig-svg { border-radius: 0; height: 100vh; width: auto; }
 
+    .video-export { display: grid; gap: 7px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+    .video-export label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .video-export input { width: 66px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 4px 5px; }
+    .video-export small { color: var(--muted); font-size: 11px; }
+    #video-status:empty { display: none; }
+    #video-status a { color: inherit; text-decoration: underline; }
+
     .section-title {
       font-size: 11px;
       font-weight: 700;
@@ -287,6 +294,14 @@
     </div>
 
     <aside id="controls">
+      <div class="section-title">Video Export</div>
+      <div class="video-export">
+        <label for="video-cycles">Cycles <input id="video-cycles" type="number" min="1" max="30" step="1" value="3"></label>
+        <small id="video-duration"></small>
+        <button id="btn-export-video" type="button" disabled>Download Video</button>
+        <small id="video-status" role="status"></small>
+      </div>
+
       <div class="section-title">Motion Engine Controls</div>
 
       <div class="control-row">
@@ -400,6 +415,9 @@
     if (exportQuery.get('gif') === '1') document.body.classList.add('show-gif-export');
     const gifButton = document.getElementById('btn-export-gif');
     const gifStatus = document.getElementById('gif-export-status');
+    const videoButton = document.getElementById('btn-export-video');
+    const videoInput = document.getElementById('video-cycles');
+    const videoStatus = document.getElementById('video-status');
 
     // Exterior Flood-Fill White Background Remover (preserves white socks & jersey stripes)
     function keyOutExteriorWhite(img, threshold) {
@@ -596,6 +614,7 @@
       Object.assign(rawImages, { bg, back_arm, torso, head, front_arm });
       applyProcessedLayers();
       gifButton.disabled = !Object.values(rawImages).every(Boolean);
+      updateVideoControls();
       setTimeout(() => { document.getElementById('drop-banner').style.opacity = '0'; }, 4500);
     }
 
@@ -837,6 +856,7 @@
     document.getElementById('inp-bpm').addEventListener('input', (e) => {
       state.bpm = Number(e.target.value);
       document.getElementById('lbl-bpm').textContent = state.bpm;
+      updateVideoControls();
     });
     document.getElementById('inp-bop').addEventListener('input', (e) => {
       state.bop = Number(e.target.value) / 100;
@@ -871,18 +891,12 @@
       });
     }
 
-    async function exportGif() {
-      const { bpm, bop, sway } = state;
-      const loopBeats = 2; // Arms and torso repeat every two beats in the original rig.
-      const durationMs = loopBeats * 60000 / bpm;
-      const frames = Math.round(durationMs * 30 / 1000);
-      const width = 450, height = 600;
+    async function makeExportStage(width, height, willReadFrequently = false) {
       const stage = svgStage.cloneNode(true);
       stage.querySelector('#debug-layer').remove();
       stage.setAttribute('width', String(width));
       stage.setAttribute('height', String(height));
       const rig = bindRig(stage);
-      const { GIFEncoder, quantize, applyPalette } = await import('./gifenc-1.0.3.js');
       // SVG images drawn to canvas cannot load external images, even same-origin ones.
       // Inline the current assets into the detached copy so the export never changes the preview.
       await Promise.all([...stage.querySelectorAll('image[href]')].map(async layer => {
@@ -895,13 +909,9 @@
 
       const canvas = document.createElement('canvas');
       canvas.width = width; canvas.height = height;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext('2d', { willReadFrequently });
       const xml = new XMLSerializer();
-      const gif = GIFEncoder();
-      let palette;
-      for (let i = 0; i < frames; i++) {
-        gifButton.textContent = 'Making GIF ' + Math.round(i / frames * 100) + '%';
-        renderPose(rig, i * loopBeats / frames, bop, sway);
+      async function paint() {
         const frameUrl = URL.createObjectURL(new Blob([xml.serializeToString(stage)], { type: 'image/svg+xml;charset=utf-8' }));
         try {
           const frame = new Image();
@@ -913,6 +923,24 @@
         } finally {
           URL.revokeObjectURL(frameUrl);
         }
+      }
+      return { canvas, ctx, rig, paint };
+    }
+
+    async function exportGif() {
+      const { bpm, bop, sway } = state;
+      const loopBeats = 2; // Arms and torso repeat every two beats in the original rig.
+      const durationMs = loopBeats * 60000 / bpm;
+      const frames = Math.round(durationMs * 30 / 1000);
+      const width = 450, height = 600;
+      const { GIFEncoder, quantize, applyPalette } = await import('./gifenc-1.0.3.js');
+      const { rig, ctx, paint } = await makeExportStage(width, height, true);
+      const gif = GIFEncoder();
+      let palette;
+      for (let i = 0; i < frames; i++) {
+        gifButton.textContent = 'Making GIF ' + Math.round(i / frames * 100) + '%';
+        renderPose(rig, i * loopBeats / frames, bop, sway);
+        await paint();
         const { data } = ctx.getImageData(0, 0, width, height);
         // One palette for the whole loop keeps the stationary gym from flickering.
         if (!palette) palette = quantize(data, 256);
@@ -951,6 +979,90 @@
       }
     });
 
+    const VIDEO_FPS = 30, VIDEO_WIDTH = 540, VIDEO_HEIGHT = 720;
+    let videoExporting = false, lastVideoUrl;
+    function videoCycleFrames() {
+      // All parts of the original rig share a two-beat period.
+      return Math.round((120 / state.bpm) * VIDEO_FPS);
+    }
+    function updateVideoControls() {
+      const n = videoInput.valueAsNumber;
+      const valid = Number.isInteger(n) && n >= 1 && n <= 30;
+      videoButton.disabled = videoExporting || !valid || !Object.values(rawImages).every(Boolean);
+      document.getElementById('video-duration').textContent = valid
+        ? (n * videoCycleFrames() / VIDEO_FPS).toFixed(2) + ' s · 30 fps · 540 × 720'
+        : 'Choose a whole number from 1 to 30.';
+    }
+    videoInput.addEventListener('input', updateVideoControls);
+
+    videoButton.addEventListener('click', async () => {
+      if (videoButton.disabled) return;
+      const cycles = videoInput.valueAsNumber, perCycle = videoCycleFrames();
+      const { bop, sway } = state;
+      videoExporting = true;
+      updateVideoControls();
+      videoStatus.textContent = 'Preparing video…';
+      videoInput.disabled = true;
+      let output;
+      const frames = [];
+      try {
+        const { Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, CanvasSource, canEncodeVideo, Quality } =
+          await import('./vendor/mediabunny-1.66.8.js');
+        const quality = new Quality({ bitrate: 4000000 });
+        const options = { width: VIDEO_WIDTH, height: VIDEO_HEIGHT, frameRate: VIDEO_FPS, quality };
+        const mp4 = await canEncodeVideo('avc', options);
+        const codec = mp4 ? 'avc' : (await canEncodeVideo('vp9', options) ? 'vp9' :
+          await canEncodeVideo('vp8', options) ? 'vp8' : null);
+        if (!codec) {
+          videoStatus.textContent = 'Video encoding is unavailable here. Try the current Chrome or Edge.';
+          return;
+        }
+        const { canvas, ctx, rig, paint } = await makeExportStage(VIDEO_WIDTH, VIDEO_HEIGHT);
+        output = new Output({ format: mp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target: new BufferTarget() });
+        const source = new CanvasSource(canvas, { codec, quality });
+        output.addVideoTrack(source, { frameRate: VIDEO_FPS });
+        await output.start();
+
+        // Sample phases [0, 2) once. The last frame is just before phase zero,
+        // so consecutive cycles and replay have no duplicated end frame.
+        for (let i = 0; i < perCycle; i++) {
+          videoStatus.textContent = 'Rendering frame ' + (i + 1) + ' of ' + perCycle + '…';
+          renderPose(rig, i * 2 / perCycle, bop, sway);
+          await paint();
+          if (cycles > 1) frames.push(await createImageBitmap(canvas));
+          await source.add(i / VIDEO_FPS, 1 / VIDEO_FPS, { keyFrame: i === 0 });
+        }
+        for (let cycle = 1; cycle < cycles; cycle++) {
+          videoStatus.textContent = 'Encoding cycle ' + (cycle + 1) + ' of ' + cycles + '…';
+          for (let i = 0; i < perCycle; i++) {
+            ctx.drawImage(frames[i], 0, 0);
+            await source.add((cycle * perCycle + i) / VIDEO_FPS, 1 / VIDEO_FPS, { keyFrame: i === 0 });
+          }
+        }
+        source.close();
+        await output.finalize();
+        if (lastVideoUrl) URL.revokeObjectURL(lastVideoUrl);
+        const ext = mp4 ? 'mp4' : 'webm';
+        lastVideoUrl = URL.createObjectURL(new Blob([output.target.buffer], { type: 'video/' + ext }));
+        const link = document.createElement('a');
+        link.href = lastVideoUrl;
+        link.download = 'badminton-' + cycles + (cycles === 1 ? '-cycle.' : '-cycles.') + ext;
+        link.textContent = 'Save video again';
+        videoStatus.replaceChildren(ext.toUpperCase() + ' ready. ', link);
+        link.click();
+      } catch (error) {
+        if (output) await output.cancel().catch(() => {});
+        console.error('Video export failed:', error);
+        videoStatus.textContent = 'Could not export video. Try fewer cycles or a current version of Chrome.';
+      } finally {
+        for (const frame of frames) frame.close();
+        videoExporting = false;
+        videoInput.disabled = false;
+        updateVideoControls();
+      }
+    });
+    updateVideoControls();
+
     // Tap Tempo
     const taps = [];
     document.getElementById('btn-tap').addEventListener('click', () => {
@@ -964,6 +1076,7 @@
         const bpm = Math.max(60, Math.min(160, Math.round(60000 / (sum / (taps.length - 1)))));
         state.bpm = bpm;
         document.getElementById('inp-bpm').value = bpm;
+        updateVideoControls();
         document.getElementById('lbl-bpm').textContent = bpm;
       }
     });
@@ -978,7 +1091,7 @@
     // Live GitHub Pages Auto-Reload Polling (refreshes tab/embed automatically when new commit deploys)
     let baselineVersion = null;
     setInterval(async () => {
-      if (!state.autoReload || gifButton.disabled || window.location.protocol === 'file:') return;
+      if (!state.autoReload || gifButton.disabled || videoExporting || window.location.protocol === 'file:') return;
       try {
         const res = await fetch(window.location.href.split('?')[0] + '?_t=' + Date.now(), {
           method: 'HEAD',
