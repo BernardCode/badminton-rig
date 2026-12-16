@@ -875,7 +875,7 @@
       const { bpm, bop, sway } = state;
       const loopBeats = 2; // Arms and torso repeat every two beats in the original rig.
       const durationMs = loopBeats * 60000 / bpm;
-      const frames = Math.round(durationMs * 15 / 1000);
+      const frames = Math.round(durationMs * 30 / 1000);
       const width = 450, height = 600;
       const stage = svgStage.cloneNode(true);
       stage.querySelector('#debug-layer').remove();
