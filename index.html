@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D Cutout Character Motion Rig</title>
+  <style>
+    :root {
+      --bg: #0e1117;
+      --panel: rgba(20, 24, 33, 0.92);
+      --border: rgba(255, 255, 255, 0.1);
+      --accent: #ef4444;
+      --cyan: #00e5ff;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    header {
+      height: 48px;
+      padding: 0 18px;
+      background: rgba(14, 17, 23, 0.95);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      z-index: 20;
+    }
+
+    .title-group { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e; box-shadow: 0 0 8px #22c55e;
+    }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+
+    button, .btn {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover, .btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+    button.active {
+      background: rgba(0, 229, 255, 0.16);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Stage */
+    #stage-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      padding: 16px;
+      overflow: hidden;
+    }
+
+    #rig-svg {
+      max-height: 100%;
+      max-width: 100%;
+      aspect-ratio: 750 / 1000;
+      border-radius: 10px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      background: #1a1e29;
+    }
+
+    /* Control Sidebar */
+    #controls {
+      width: 300px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      z-index: 15;
+    }
+
+    body.hud-hidden header,
+    body.hud-hidden #controls { display: none; }
+    body.hud-hidden #stage-wrap { padding: 0; }
+    body.hud-hidden #rig-svg { border-radius: 0; height: 100vh; width: auto; }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+
+    .control-row { display: flex; flex-direction: column; gap: 5px; }
+    .label-line {
+      display: flex; justify-content: space-between;
+      font-size: 12px; font-weight: 500;
+    }
+    .val { color: var(--cyan); font-variant-numeric: tabular-nums; font-family: monospace; }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--cyan);
+      cursor: pointer;
+    }
+
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; padding: 4px 0;
+    }
+
+    .telemetry {
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: monospace;
+      font-size: 11px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 5px;
+      color: var(--muted);
+    }
+    .telemetry span:nth-child(even) { color: var(--text); text-align: right; }
+
+    #drop-banner {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(14, 17, 23, 0.85);
+      border: 1px solid var(--border);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+      opacity: 0.9;
+      transition: opacity 0.3s;
+    }
+
+    /* Skeleton Debug Overlay */
+    #debug-layer { display: none; pointer-events: none; }
+    #debug-layer.visible { display: block; }
+    .bone { stroke: #00e5ff; stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
+    .joint-outer { fill: rgba(0, 229, 255, 0.2); stroke: #00e5ff; stroke-width: 2; }
+    .joint-inner { fill: #ff3355; }
+    .joint-label {
+      fill: #ffffff; font-size: 13px; font-family: monospace; font-weight: 700;
+      paint-order: stroke; stroke: #000000; stroke-width: 3.5px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-group">
+      <span class="status-dot" id="sync-dot" title="Rig Active"></span>
+      <span>2D CUTOUT CHARACTER MOTION RIG</span>
+    </div>
+    <div class="header-actions">
+      <label class="btn" for="file-input">Load Custom Cutouts</label>
+      <input id="file-input" type="file" accept="image/*" multiple hidden />
+      <button id="btn-hide-ui" title="Press H to toggle UI">Clean View (H)</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="stage-wrap">
+      <svg id="rig-svg" viewBox="0 0 750 1000" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <!-- Fallback SVG filter if opened via local file:// protocol where canvas getImageData is restricted -->
+          <filter id="white-key-fallback" color-interpolation-filters="sRGB">
+            <feColorMatrix type="matrix" values="
+              1 0 0 0 0
+              0 1 0 0 0
+              0 0 1 0 0
+             -8 -8 -8 23.5 0" />
+          </filter>
+        </defs>
+
+        <!-- Layer 0: Gym Background -->
+        <image id="img-bg" href="./bg.jpg" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+
+        <!-- Dynamic Ground Shadow -->
+        <ellipse id="ground-shadow" cx="315" cy="898" rx="145" ry="18" fill="rgba(0,0,0,0.32)" />
+
+        <!-- Grounded Lower Body (Shorts, Legs & Sneakers planted at y=895) -->
+        <g id="rig-legs">
+          <image id="img-legs" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+        </g>
+
+        <!-- Hierarchical Upper Body Parent: Pivoted at Lower Lumbar / Waist (368, 508) -->
+        <g id="rig-torso">
+          <!-- Z1: Back Arm (Raised Left Arm) -> Shoulder (452, 284) -> Elbow (532, 218) -->
+          <g id="rig-back-shoulder">
+            <image id="img-back-upper" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+            <g id="rig-back-elbow">
+              <image id="img-back-forearm" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+            </g>
+          </g>
+
+          <!-- Z2: Upper Torso (Red Badminton Jersey) -->
+          <image id="img-torso-upper" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+
+          <!-- Z3: Neck & Head -> Base of Skull / Top of Neck (375, 266) -->
+          <g id="rig-head">
+            <image id="img-head" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+          </g>
+
+          <!-- Z4: Front Arm & Badminton Racket -> Shoulder (298, 284) -> Elbow (258, 410) -->
+          <g id="rig-front-shoulder">
+            <image id="img-front-upper" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+            <g id="rig-front-elbow">
+              <image id="img-front-forearm" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
+            </g>
+          </g>
+        </g>
+
+        <!-- Pivot & Skeleton Debug Overlay -->
+        <g id="debug-layer">
+          <line id="bone-spine" class="bone" />
+          <line id="bone-collar-l" class="bone" />
+          <line id="bone-collar-r" class="bone" />
+          <line id="bone-back-upper" class="bone" />
+          <line id="bone-back-fore" class="bone" />
+          <line id="bone-front-upper" class="bone" />
+          <line id="bone-front-fore" class="bone" />
+          <line id="bone-leg-l" class="bone" />
+          <line id="bone-leg-r" class="bone" />
+          <g id="debug-joints"></g>
+        </g>
+      </svg>
+
+      <div id="drop-banner">Auto-loaded repo cutouts • Drop or Ctrl+V images anytime to hot-swap</div>
+    </div>
+
+    <aside id="controls">
+      <div class="section-title">Motion Engine Controls</div>
+
+      <div class="control-row">
+        <div class="label-line">
+          <span>Tempo</span>
+          <span class="val"><span id="lbl-bpm">116</span> BPM</span>
+        </div>
+        <input id="inp-bpm" type="range" min="60" max="160" value="116" />
+        <button id="btn-tap">TAP TEMPO</button>
+      </div>
+
+      <div class="control-row">
+        <div class="label-line">
+          <span>Bop Intensity</span>
+          <span class="val"><span id="lbl-bop">80</span>%</span>
+        </div>
+        <input id="inp-bop" type="range" min="0" max="150" value="80" />
+      </div>
+
+      <div class="control-row">
+        <div class="label-line">
+          <span>Arm Sway Amplitude</span>
+          <span class="val"><span id="lbl-sway">75</span>%</span>
+        </div>
+        <input id="inp-sway" type="range" min="0" max="150" value="75" />
+      </div>
+
+      <div class="section-title">Interactive Modes</div>
+
+      <label class="toggle-row">
+        <span>Mouse-Follow Head Track</span>
+        <input id="chk-mouse" type="checkbox" checked />
+      </label>
+
+      <label class="toggle-row">
+        <span>Pivot / Skeleton Debug View</span>
+        <input id="chk-debug" type="checkbox" />
+      </label>
+
+      <label class="toggle-row">
+        <span>Live GitHub Auto-Reload</span>
+        <input id="chk-autoreload" type="checkbox" checked />
+      </label>
+
+      <div class="section-title">Cutout Edge Keying</div>
+
+      <div class="control-row">
+        <div class="label-line">
+          <span>White Key Threshold</span>
+          <span class="val" id="lbl-thresh">250</span>
+        </div>
+        <input id="inp-thresh" type="range" min="235" max="255" value="250" />
+      </div>
+
+      <div class="section-title">Live Telemetry</div>
+      <div class="telemetry">
+        <span>FPS</span><span id="tel-fps">60</span>
+        <span>Beat Phase</span><span id="tel-phase">0.00 rad</span>
+        <span>Head Nod</span><span id="tel-head">0.0°</span>
+        <span>Elbow Lag</span><span id="tel-elbow">0.0°</span>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const W = 750, H = 1000;
+
+    // Anatomical Joint Pivot Coordinates in 750x1000 Space
+    const PIVOTS = {
+      ankles:        { x: 312, y: 895 },
+      torso:         { x: 368, y: 508 },
+      head:          { x: 375, y: 266 },
+      backShoulder:  { x: 452, y: 284 },
+      backElbow:     { x: 532, y: 218 },
+      backHand:      { x: 626, y: 112 },
+      frontShoulder: { x: 298, y: 284 },
+      frontElbow:    { x: 258, y: 410 },
+      frontHand:     { x: 222, y: 536 }
+    };
+
+    // Raw HTMLImageElements cache so threshold tweaks re-key cleanly
+    const rawImages = {
+      bg: null,
+      back_arm: null,
+      torso: null,
+      head: null,
+      front_arm: null
+    };
+
+    const state = {
+      bpm: 116,
+      bop: 0.80,
+      sway: 0.75,
+      mouseFollow: true,
+      debug: false,
+      autoReload: true,
+      whiteThreshold: 250,
+      pointerX: 0,
+      pointerY: 0,
+      smoothPtrX: 0,
+      smoothPtrY: 0
+    };
+
+    // Check URL query (?ui=0 hides sidebar & header for clean Google Sites embed)
+    if (new URLSearchParams(window.location.search).get('ui') === '0') {
+      document.body.classList.add('hud-hidden');
+    }
+
+    // Exterior Flood-Fill White Background Remover (preserves white socks & jersey stripes)
+    function keyOutExteriorWhite(img, threshold) {
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, W, H);
+
+      let imgData;
+      try {
+        imgData = ctx.getImageData(0, 0, W, H);
+      } catch (e) {
+        // Fallback if opened via restricted local file:// instead of GitHub Pages https://
+        return null;
+      }
+
+      const d = imgData.data;
+      const visited = new Uint8Array(W * H);
+      const queue = new Int32Array(W * H);
+      let qHead = 0, qTail = 0;
+
+      const isBgWhite = (idx) => {
+        const p = idx * 4;
+        if (d[p + 3] < 16) return true;
+        const r = d[p], g = d[p + 1], b = d[p + 2];
+        const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        return min >= threshold && (max - min) <= 6;
+      };
+
+      const enqueue = (x, y) => {
+        const idx = y * W + x;
+        if (!visited[idx] && isBgWhite(idx)) {
+          visited[idx] = 1;
+          queue[qTail++] = idx;
+        }
+      };
+
+      for (let x = 0; x < W; x++) { enqueue(x, 0); enqueue(x, H - 1); }
+      for (let y = 0; y < H; y++) { enqueue(0, y); enqueue(W - 1, y); }
+
+      while (qHead < qTail) {
+        const idx = queue[qHead++];
+        d[idx * 4 + 3] = 0;
+        const x = idx % W;
+        const y = (idx - x) / W;
+        if (x > 0) enqueue(x - 1, y);
+        if (x < W - 1) enqueue(x + 1, y);
+        if (y > 0) enqueue(x, y - 1);
+        if (y < H - 1) enqueue(x, y + 1);
+      }
+
+      // 1px soft anti-aliased edge feathering along keyed boundary
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (visited[idx]) continue;
+          const neighbors = visited[idx - 1] + visited[idx + 1] + visited[idx - W] + visited[idx + W];
+          if (neighbors > 0) {
+            const p = idx * 4;
+            const lum = (d[p] + d[p + 1] + d[p + 2]) / 3;
+            if (lum > 230) {
+              d[p + 3] = Math.min(d[p + 3], Math.max(40, Math.round((255 - lum) * 9)));
+            }
+          }
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+      return c;
+    }
+
+    // Split a keyed canvas across an anatomical joint line with overlap so rotating joints never gap
+    function sliceJoint(sourceCanvas, x0, y0, x1, y1, keepStartSide, overlapPx = 14) {
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(sourceCanvas, 0, 0);
+
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+
+      ctx.globalCompositeOperation = 'destination-in';
+      if (keepStartSide) {
+        // Under-layer extends past joint by overlapPx so bending never opens a seam
+        const gx0 = x0 + ux * overlapPx, gy0 = y0 + uy * overlapPx;
+        const gx1 = gx0 + ux * 10, gy1 = gy0 + uy * 10;
+        const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+      } else {
+        // Over-layer feathers cleanly right across the joint pivot
+        const gx0 = x0 - ux * 4, gy0 = y0 - uy * 4;
+        const gx1 = x0 + ux * 4, gy1 = y0 + uy * 4;
+        const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, 'rgba(0,0,0,1)');
+        ctx.fillStyle = grad;
+      }
+      ctx.fillRect(0, 0, W, H);
+      return c.toDataURL('image/png');
+    }
+
+    function applyProcessedLayers() {
+      const t = state.whiteThreshold;
+
+      if (rawImages.bg) {
+        document.getElementById('img-bg').setAttribute('href', rawImages.bg.src);
+      }
+
+      // Head
+      if (rawImages.head) {
+        const kc = keyOutExteriorWhite(rawImages.head, t);
+        const el = document.getElementById('img-head');
+        if (kc) {
+          el.removeAttribute('filter');
+          el.setAttribute('href', kc.toDataURL('image/png'));
+        } else {
+          el.setAttribute('filter', 'url(#white-key-fallback)');
+          el.setAttribute('href', rawImages.head.src);
+        }
+      }
+
+      // Torso -> auto-split at jersey hem (y=512) into grounded legs & waist-pivoted upper torso
+      if (rawImages.torso) {
+        const kc = keyOutExteriorWhite(rawImages.torso, t);
+        const elUpper = document.getElementById('img-torso-upper');
+        const elLegs = document.getElementById('img-legs');
+        if (kc) {
+          elUpper.removeAttribute('filter');
+          elLegs.removeAttribute('filter');
+          // Legs (under-layer, below y=512) & Upper Jersey (over-layer, above y=515)
+          elLegs.setAttribute('href', sliceJoint(kc, 368, 514, 368, 500, false, 16));
+          elUpper.setAttribute('href', sliceJoint(kc, 368, 514, 368, 522, true, 4));
+        } else {
+          elUpper.setAttribute('filter', 'url(#white-key-fallback)');
+          elUpper.setAttribute('href', rawImages.torso.src);
+        }
+      }
+
+      // Back Arm -> split across raised elbow (532, 218)
+      if (rawImages.back_arm) {
+        const kc = keyOutExteriorWhite(rawImages.back_arm, t);
+        const elUp = document.getElementById('img-back-upper');
+        const elFore = document.getElementById('img-back-forearm');
+        if (kc) {
+          elUp.removeAttribute('filter');
+          elFore.removeAttribute('filter');
+          elUp.setAttribute('href', sliceJoint(kc, 532, 218, 544, 206, true, 12));
+          elFore.setAttribute('href', sliceJoint(kc, 532, 218, 544, 206, false, 6));
+        } else {
+          elUp.setAttribute('filter', 'url(#white-key-fallback)');
+          elUp.setAttribute('href', rawImages.back_arm.src);
+        }
+      }
+
+      // Front Arm & Racket -> split across hanging elbow (258, 410)
+      if (rawImages.front_arm) {
+        const kc = keyOutExteriorWhite(rawImages.front_arm, t);
+        const elUp = document.getElementById('img-front-upper');
+        const elFore = document.getElementById('img-front-forearm');
+        if (kc) {
+          elUp.removeAttribute('filter');
+          elFore.removeAttribute('filter');
+          elUp.setAttribute('href', sliceJoint(kc, 258, 410, 252, 424, true, 12));
+          elFore.setAttribute('href', sliceJoint(kc, 258, 410, 252, 424, false, 6));
+        } else {
+          elUp.setAttribute('filter', 'url(#white-key-fallback)');
+          elUp.setAttribute('href', rawImages.front_arm.src);
+        }
+      }
+    }
+
+    function loadImg(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    }
+
+    async function loadRepoCutouts() {
+      const [bg, back_arm, torso, head, front_arm] = await Promise.all([
+        loadImg('./bg.jpg'),
+        loadImg('./back_arm.png'),
+        loadImg('./torso.png'),
+        loadImg('./head.png'),
+        loadImg('./front_arm.png')
+      ]);
+      Object.assign(rawImages, { bg, back_arm, torso, head, front_arm });
+      applyProcessedLayers();
+      setTimeout(() => { document.getElementById('drop-banner').style.opacity = '0'; }, 4500);
+    }
+
+    // Smart Additive Routing when dropping or pasting custom cutouts
+    function routeCustomImage(img, nameHint = '') {
+      const lower = nameHint.toLowerCase();
+      if (lower.includes('bg') || lower.includes('back') && lower.includes('ground')) {
+        rawImages.bg = img;
+        return;
+      }
+      const kc = keyOutExteriorWhite(img, state.whiteThreshold);
+      if (!kc) { rawImages.bg = img; return; }
+
+      const ctx = kc.getContext('2d');
+      const d = ctx.getImageData(0, 0, W, H).data;
+      let minX = W, maxX = 0, minY = H, maxY = 0, count = 0;
+      for (let y = 0; y < H; y += 2) {
+        for (let x = 0; x < W; x += 2) {
+          if (d[(y * W + x) * 4 + 3] > 30) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            count++;
+          }
+        }
+      }
+      const fillRatio = count / ((W / 2) * (H / 2));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+
+      if (fillRatio > 0.72) rawImages.bg = img;
+      else if (maxY < 340 && cx > 300 && cx < 460) rawImages.head = img;
+      else if (cx > 450 && cy < 360) rawImages.back_arm = img;
+      else if (cx < 370 && maxY < 680 && minY > 230) rawImages.front_arm = img;
+      else rawImages.torso = img;
+    }
+
+    function handleFiles(files) {
+      const list = Array.from(files).filter(f => f.type.startsWith('image/'));
+      if (!list.length) return;
+      Promise.all(list.map(f => new Promise(res => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const im = new Image();
+          im.onload = () => { routeCustomImage(im, f.name); res(); };
+          im.src = reader.result;
+        };
+        reader.readAsDataURL(f);
+      }))).then(applyProcessedLayers);
+    }
+
+    window.addEventListener('paste', (e) => {
+      const files = Array.from(e.clipboardData?.items || [])
+        .filter(i => i.type.startsWith('image/'))
+        .map(i => i.getAsFile());
+      if (files.length) handleFiles(files);
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+    });
+    document.getElementById('file-input').addEventListener('change', (e) => handleFiles(e.target.files));
+
+    // Snappy Asymmetric Head-Bop Easing Curve (fast attack into nod, smooth deceleration at peak)
+    function snappyBopCurve(beatFrac) {
+      const t = ((beatFrac % 1) + 1) % 1;
+      if (t < 0.28) {
+        const u = t / 0.28;
+        return Math.sin(u * Math.PI * 0.5) ** 1.35;
+      } else {
+        const u = (t - 0.28) / 0.72;
+        return Math.cos(u * Math.PI * 0.5) ** 1.7;
+      }
+    }
+
+    function svgTransform(pivot, rotDeg = 0, tx = 0, ty = 0, sx = 1, sy = 1) {
+      return `translate(${(pivot.x + tx).toFixed(2)}, ${(pivot.y + ty).toFixed(2)}) ` + `rotate(${rotDeg.toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) ` +
+             `translate(${(-pivot.x).toFixed(2)},${(-pivot.y).toFixed(2)})`;
+    }
+
+    function transformPt(pt, pivot, rotDeg = 0, tx = 0, ty = 0, sx = 1, sy = 1) {
+      const rad = rotDeg * Math.PI / 180;
+      const dx = (pt.x - pivot.x) * sx;
+      const dy = (pt.y - pivot.y) * sy;
+      return {
+        x: pivot.x + tx + dx * Math.cos(rad) - dy * Math.sin(rad),
+        y: pivot.y + ty + dx * Math.sin(rad) + dy * Math.cos(rad)
+      };
+    }
+
+    // DOM References
+    const gLegs = document.getElementById('rig-legs');
+    const gTorso = document.getElementById('rig-torso');
+    const gHead = document.getElementById('rig-head');
+    const gBackShoulder = document.getElementById('rig-back-shoulder');
+    const gBackElbow = document.getElementById('rig-back-elbow');
+    const gFrontShoulder = document.getElementById('rig-front-shoulder');
+    const gFrontElbow = document.getElementById('rig-front-elbow');
+    const groundShadow = document.getElementById('ground-shadow');
+
+    // Pointer tracking relative to head center
+    window.addEventListener('pointermove', (e) => {
+      const rect = document.getElementById('rig-svg').getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      state.pointerX = Math.max(-1, Math.min(1, nx));
+      state.pointerY = Math.max(-1, Math.min(1, ny));
+    });
+
+    // Coordinated requestAnimationFrame Motion Engine
+    let lastTime = performance.now();
+    let beatAccum = 0;
+    let fpsFrames = 0, fpsTimer = 0;
+
+    function animate(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      beatAccum += dt * (state.bpm / 60);
+      const omega = beatAccum * Math.PI * 2;
+
+      // Smooth cursor damping
+      const targetX = state.mouseFollow ? state.pointerX : 0;
+      const targetY = state.mouseFollow ? state.pointerY : 0;
+      state.smoothPtrX += (targetX - state.smoothPtrX) * Math.min(1, dt * 8);
+      state.smoothPtrY += (targetY - state.smoothPtrY) * Math.min(1, dt * 8);
+
+      // 1. Torso Bounce & Grounded Knee Flex
+      const torsoPulse = snappyBopCurve(beatAccum);
+      const torsoDropY = torsoPulse * 11 * state.bop;
+      const torsoTilt = Math.sin(omega * 0.5) * 2.1 * state.bop + state.smoothPtrX * 2.0;
+      const torsoScaleY = 1 - torsoPulse * 0.022 * state.bop;
+      const torsoScaleX = 1 + torsoPulse * 0.012 * state.bop;
+
+      const legScaleY = 1 - torsoPulse * 0.026 * state.bop;
+      const legScaleX = 1 + torsoPulse * 0.010 * state.bop;
+      gLegs.setAttribute('transform', svgTransform(PIVOTS.ankles, 0, 0, 0, legScaleX, legScaleY));
+      gTorso.setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, 0, torsoDropY, torsoScaleX, torsoScaleY));
+      groundShadow.setAttribute('rx', (145 + torsoPulse * 12 * state.bop).toFixed(1));
+
+      // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
+      const headPulse = snappyBopCurve(beatAccum - 0.11);
+      const headNodDeg = headPulse * 8.5 * state.bop + state.smoothPtrX * 9.5 + state.smoothPtrY * 4.5;
+      const headBobY = headPulse * 5.0 * state.bop + state.smoothPtrY * 3.0;
+      const headShiftX = state.smoothPtrX * 4.5;
+      gHead.setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
+
+      // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
+      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 5.8 * state.sway - torsoPulse * 2.4 * state.bop;
+      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 7.5 * state.sway;
+      gBackShoulder.setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
+      gBackElbow.setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
+
+      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 6.4 * state.sway + torsoPulse * 2.0 * state.bop;
+      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 8.8 * state.sway;
+      gFrontShoulder.setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
+      gFrontElbow.setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
+
+      // Update Skeleton Debug View if enabled
+      if (state.debug) {
+        updateDebugSkeleton(
+          torsoTilt, torsoDropY, torsoScaleX, torsoScaleY,
+          headNodDeg, headShiftX, headBobY,
+          backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg
+        );
+      }
+
+      // Telemetry readout
+      fpsFrames++;
+      fpsTimer += dt;
+      if (fpsTimer >= 0.25) {
+        document.getElementById('tel-fps').textContent = Math.round(fpsFrames / fpsTimer);
+        document.getElementById('tel-phase').textContent = (omega % (Math.PI * 2)).toFixed(2) + ' rad';
+        document.getElementById('tel-head').textContent = (headNodDeg >= 0 ? '+' : '') + headNodDeg.toFixed(1) + '°';
+        document.getElementById('tel-elbow').textContent = (frontElbowDeg >= 0 ? '+' : '') + frontElbowDeg.toFixed(1) + '°';
+        fpsFrames = 0; fpsTimer = 0;
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    function updateDebugSkeleton(tRot, tY, tSX, tSY, hRot, hX, hY, bsRot, beRot, fsRot, feRot) {
+      const inTorso = (pt) => transformPt(pt, PIVOTS.torso, tRot, 0, tY, tSX, tSY);
+
+      const pWaist = inTorso(PIVOTS.torso);
+      const pNeck = inTorso(transformPt(PIVOTS.head, PIVOTS.head, hRot, hX, hY));
+      const pBS = inTorso(PIVOTS.backShoulder);
+      const pBE = inTorso(transformPt(PIVOTS.backElbow, PIVOTS.backShoulder, bsRot));
+      const pBH = inTorso(transformPt(transformPt(PIVOTS.backHand, PIVOTS.backElbow, beRot), PIVOTS.backShoulder, bsRot));
+
+      const pFS = inTorso(PIVOTS.frontShoulder);
+      const pFE = inTorso(transformPt(PIVOTS.frontElbow, PIVOTS.frontShoulder, fsRot));
+      const pFH = inTorso(transformPt(transformPt(PIVOTS.frontHand, PIVOTS.frontElbow, feRot), PIVOTS.frontShoulder, fsRot));
+
+      const setLine = (id, a, b) => {
+        const el = document.getElementById(id);
+        el.setAttribute('x1', a.x); el.setAttribute('y1', a.y);
+        el.setAttribute('x2', b.x); el.setAttribute('y2', b.y);
+      };
+
+      setLine('bone-spine', pWaist, pNeck);
+      setLine('bone-collar-l', pNeck, pBS);
+      setLine('bone-collar-r', pNeck, pFS);
+      setLine('bone-back-upper', pBS, pBE);
+      setLine('bone-back-fore', pBE, pBH);
+      setLine('bone-front-upper', pFS, pFE);
+      setLine('bone-front-fore', pFE, pFH);
+      setLine('bone-leg-l', pWaist, { x: 225, y: 885 });
+      setLine('bone-leg-r', pWaist, { x: 385, y: 895 });
+
+      const joints = [
+        ['Waist', pWaist], ['Head Pivot', pNeck],
+        ['Back Shld', pBS], ['Back Elbow', pBE],
+        ['Front Shld', pFS], ['Front Elbow', pFE]
+      ];
+
+      const gJ = document.getElementById('debug-joints');
+      gJ.innerHTML = joints.map(([label, p]) => `
+        <circle class="joint-outer" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="10" />
+        <circle class="joint-inner" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" />
+        <text class="joint-label" x="${(p.x + 14).toFixed(1)}" y="${(p.y + 4).toFixed(1)}">${label}</text>
+      `).join('');
+    }
+
+    // UI Controls Wiring
+    document.getElementById('inp-bpm').addEventListener('input', (e) => {
+      state.bpm = Number(e.target.value);
+      document.getElementById('lbl-bpm').textContent = state.bpm;
+    });
+    document.getElementById('inp-bop').addEventListener('input', (e) => {
+      state.bop = Number(e.target.value) / 100;
+      document.getElementById('lbl-bop').textContent = e.target.value;
+    });
+    document.getElementById('inp-sway').addEventListener('input', (e) => {
+      state.sway = Number(e.target.value) / 100;
+      document.getElementById('lbl-sway').textContent = e.target.value;
+    });
+    document.getElementById('chk-mouse').addEventListener('change', (e) => {
+      state.mouseFollow = e.target.checked;
+    });
+    document.getElementById('chk-debug').addEventListener('change', (e) => {
+      state.debug = e.target.checked;
+      document.getElementById('debug-layer').classList.toggle('visible', state.debug);
+    });
+    document.getElementById('chk-autoreload').addEventListener('change', (e) => {
+      state.autoReload = e.target.checked;
+    });
+    document.getElementById('inp-thresh').addEventListener('input', (e) => {
+      state.whiteThreshold = Number(e.target.value);
+      document.getElementById('lbl-thresh').textContent = state.whiteThreshold;
+    });
+    document.getElementById('inp-thresh').addEventListener('change', applyProcessedLayers);
+
+    // Tap Tempo
+    const taps = [];
+    document.getElementById('btn-tap').addEventListener('click', () => {
+      const t = performance.now();
+      if (taps.length && t - taps[taps.length - 1] > 2200) taps.length = 0;
+      taps.push(t);
+      if (taps.length >= 2) {
+        if (taps.length > 5) taps.shift();
+        let sum = 0;
+        for (let i = 1; i < taps.length; i++) sum += taps[i] - taps[i - 1];
+        const bpm = Math.max(60, Math.min(160, Math.round(60000 / (sum / (taps.length - 1)))));
+        state.bpm = bpm;
+        document.getElementById('inp-bpm').value = bpm;
+        document.getElementById('lbl-bpm').textContent = bpm;
+      }
+    });
+
+    // Clean View Toggle (Button or 'H' key)
+    const toggleHud = () => document.body.classList.toggle('hud-hidden');
+    document.getElementById('btn-hide-ui').addEventListener('click', toggleHud);
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'h') toggleHud();
+    });
+
+    // Live GitHub Pages Auto-Reload Polling (refreshes tab/embed automatically when new commit deploys)
+    let baselineVersion = null;
+    setInterval(async () => {
+      if (!state.autoReload || window.location.protocol === 'file:') return;
+      try {
+        const res = await fetch(window.location.href.split('?')[0] + '?_t=' + Date.now(), {
+          method: 'HEAD',
+          cache: 'no-store'
+        });
+        const sig = res.headers.get('etag') || res.headers.get('last-modified');
+        if (!sig) return;
+        if (baselineVersion === null) baselineVersion = sig;
+        else if (sig !== baselineVersion) window.location.reload();
+      } catch (_) {}
+    }, 8000);
+
+    loadRepoCutouts();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
