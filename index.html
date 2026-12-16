@@ -3,6 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+    // Preserve existing badminton embeds and shared versioned links.
+    const entry = new URLSearchParams(location.search);
+    if (entry.get('ui') !== '0' && entry.get('rig') !== 'badminton' && !entry.has('v')) {
+      location.replace(new URL('./studio/', location.href));
+    }
+  </script>
   <title>2D Cutout Character Motion Rig</title>
   <style>
     :root {

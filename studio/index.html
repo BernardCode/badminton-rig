@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141320">
+<title>Heabop Animator</title>
+<link rel="icon" href="./mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./studio.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="./"><img src="./mark.svg" alt="" width="34" height="34"><span>Heabop <strong>Animator</strong></span></a>
+  <a class="quiet" href="../?rig=badminton">Badminton rig <span aria-hidden="true">↗</span></a>
+</header>
+<main>
+  <section class="intro">
+    <div><p class="kicker">PHOTO MOTION STUDIO</p><h1>Make it <em>move.</em></h1><p class="lead">Choose a spot on any photo and turn it into a looping GIF.</p></div>
+    <label class="open button" for="photo" tabindex="0"><span aria-hidden="true">＋</span> Open image</label>
+    <input type="file" id="photo" accept="image/*" hidden>
+  </section>
+  <div class="workspace">
+    <section class="monitor" aria-label="Animation preview">
+      <div class="monitor-top"><span><i></i> PREVIEW</span><span id="dimensions">Loading sample…</span></div>
+      <div class="stage" id="stage">
+        <div class="picture" id="picture">
+          <canvas id="preview" aria-label="Current photo with motion applied"></canvas>
+          <button id="target" type="button" class="target" aria-label="Move motion target with arrow keys" title="Drag to move the motion target"><span aria-hidden="true">+</span></button>
+        </div>
+        <p class="drop-text" aria-hidden="true">Drop your image here</p>
+      </div>
+      <div class="monitor-bottom">
+        <button type="button" id="play" aria-pressed="false"><span aria-hidden="true">Ⅱ</span> Pause</button>
+        <button type="button" id="original" aria-pressed="false">Show original</button>
+        <button type="button" id="guides" aria-pressed="true">Hide guide</button>
+      </div>
+    </section>
+    <aside class="controls" aria-label="Motion settings">
+      <div class="source-row"><div><small>YOUR IMAGE</small><strong id="filename">Sample portrait</strong></div><button id="sample" type="button" class="quiet">Use sample</button></div>
+      <section>
+        <div class="group-head"><h2>Motion</h2><button id="reset" type="button" class="quiet">Reset</button></div>
+        <div class="seg" id="presets" aria-label="Motion style"><button type="button" data-preset="nod" aria-pressed="true">Nod</button><button type="button" data-preset="sway" aria-pressed="false">Sway</button><button type="button" data-preset="bounce" aria-pressed="false">Bounce</button></div>
+        <label class="field"><span>Strength <output id="strength-value"></output></span><input id="strength" type="range" min="0" max="100"></label>
+        <label class="field"><span>Loop length <output id="length-value"></output></span><input id="length" type="range" min="0.7" max="3" step="0.1"></label>
+      </section>
+      <section>
+        <h2>Target</h2>
+        <div class="seg" id="scope" aria-label="Animation target"><button type="button" data-scope="spot" aria-pressed="true">Selected area</button><button type="button" data-scope="all" aria-pressed="false">Whole image</button></div>
+        <p id="target-help">Drag the target onto the part you want to move.</p>
+        <label class="field" id="size-field"><span>Area size <output id="size-value"></output></span><input id="size" type="range" min="6" max="70"></label>
+        <label class="field"><span>Direction <output id="angle-value"></output></span><input id="angle" type="range" min="-180" max="180" step="1"></label>
+      </section>
+      <div class="export"><button class="button primary" id="download" type="button" disabled>Download GIF <span aria-hidden="true">↓</span></button><p id="export-status" role="status">30 fps · Images stay on this device.</p></div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>
