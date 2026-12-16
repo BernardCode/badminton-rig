@@ -47,7 +47,8 @@
       width: 8px; height: 8px; border-radius: 50%;
       background: #22c55e; box-shadow: 0 0 8px #22c55e;
     }
-    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+
     #btn-export-gif { white-space: nowrap; }
     #btn-export-gif:disabled { opacity: .6; cursor: wait; }
     #gif-export-status:empty { display: none; }
@@ -55,10 +56,6 @@
       position: absolute; left: 12px; bottom: 12px; z-index: 2;
       max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 6px;
       color: var(--text); background: #161b24; font-size: 12px;
-    }
-    @media (max-width: 650px) {
-      header { flex-wrap: wrap; gap: 8px; }
-      .header-actions { justify-content: flex-start; }
     }
 
     button, .btn {
@@ -126,7 +123,8 @@
     body.hud-hidden header,
     body.hud-hidden #controls { display: none; }
     body.hud-hidden #stage-wrap { padding: 0; }
-    body.hud-hidden #drop-banner { display: none; }
+    body.hud-hidden #rig-svg { border-radius: 0; height: 100vh; width: auto; }
+
     body.hud-hidden.show-gif-export header { display: flex; position: absolute; right: 8px; top: 8px; padding: 0; background: none; border: none; }
     body.hud-hidden.show-gif-export header .title-group,
     body.hud-hidden.show-gif-export .header-actions > :not(#btn-export-gif) { display: none; }
@@ -230,23 +228,15 @@
               0 0 1 0 0
              -8 -8 -8 23.5 0" />
           </filter>
-          <filter id="sole-shadow-blur" x="-30%" y="-80%" width="160%" height="260%">
-            <feGaussianBlur stdDeviation="3" />
-          </filter>
-          <clipPath id="clip-waist-upper"><rect width="750" height="540" /></clipPath>
-          <clipPath id="clip-waist-lower"><rect y="510" width="750" height="490" /></clipPath>
         </defs>
 
         <!-- Layer 0: Gym Background -->
         <image id="img-bg" href="./bg.jpg" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
 
-        <!-- Two soft contact shadows, pinned below the actual shoes. -->
-        <g fill="#2b2020" filter="url(#sole-shadow-blur)">
-          <ellipse id="shadow-left" cx="213" cy="890" rx="32" ry="4.5" opacity="0.29" />
-          <ellipse id="shadow-right" cx="379" cy="914" rx="39" ry="5" opacity="0.30" />
-        </g>
+        <!-- Dynamic Ground Shadow -->
+        <ellipse id="ground-shadow" cx="315" cy="898" rx="145" ry="18" fill="rgba(0,0,0,0.32)" />
 
-        <!-- Lower body cut from the shared torso image. -->
+        <!-- Grounded Lower Body (Shorts, Legs & Sneakers planted at y=895) -->
         <g id="rig-legs">
           <image id="img-legs" x="0" y="0" width="750" height="1000" preserveAspectRatio="none" />
         </g>
@@ -366,8 +356,7 @@
 
     // Anatomical Joint Pivot Coordinates in 750x1000 Space
     const PIVOTS = {
-      leftSole:      { x: 213, y: 886 },
-      rightSole:     { x: 379, y: 914 },
+      ankles:        { x: 312, y: 895 },
       torso:         { x: 368, y: 508 },
       head:          { x: 375, y: 266 },
       backShoulder:  { x: 452, y: 284 },
@@ -402,9 +391,13 @@
     };
 
     // Check URL query (?ui=0 hides sidebar & header for clean Google Sites embed)
-    const query = new URLSearchParams(window.location.search);
-    if (query.get('ui') === '0') document.body.classList.add('hud-hidden');
-    if (query.get('gif') === '1') document.body.classList.add('show-gif-export');
+    if (new URLSearchParams(window.location.search).get('ui') === '0') {
+      document.body.classList.add('hud-hidden');
+    }
+
+    // GIF export controls. Clean view stays unchanged unless explicitly opted in.
+    const exportQuery = new URLSearchParams(window.location.search);
+    if (exportQuery.get('gif') === '1') document.body.classList.add('show-gif-export');
     const gifButton = document.getElementById('btn-export-gif');
     const gifStatus = document.getElementById('gif-export-status');
 
@@ -540,17 +533,12 @@
         if (kc) {
           elUpper.removeAttribute('filter');
           elLegs.removeAttribute('filter');
-          elLegs.removeAttribute('clip-path');
-          elUpper.removeAttribute('clip-path');
-          // Opposite-facing masks overlap across the jersey hem and shorts.
-          elLegs.setAttribute('href', sliceJoint(kc, 368, 510, 368, 522, false));
-          elUpper.setAttribute('href', sliceJoint(kc, 368, 522, 368, 534, true, 14));
+          // Legs (under-layer, below y=512) & Upper Jersey (over-layer, above y=515)
+          elLegs.setAttribute('href', sliceJoint(kc, 368, 514, 368, 500, false, 16));
+          elUpper.setAttribute('href', sliceJoint(kc, 368, 514, 368, 522, true, 4));
         } else {
-          for (const [el, clip] of [[elUpper, 'upper'], [elLegs, 'lower']]) {
-            el.setAttribute('filter', 'url(#white-key-fallback)');
-            el.setAttribute('clip-path', 'url(#clip-waist-' + clip + ')');
-            el.setAttribute('href', rawImages.torso.src);
-          }
+          elUpper.setAttribute('filter', 'url(#white-key-fallback)');
+          elUpper.setAttribute('href', rawImages.torso.src);
         }
       }
 
@@ -607,8 +595,7 @@
       ]);
       Object.assign(rawImages, { bg, back_arm, torso, head, front_arm });
       applyProcessedLayers();
-      if (Object.values(rawImages).every(Boolean)) gifButton.disabled = false;
-      else gifStatus.textContent = 'Some cutouts could not load. Refresh to enable GIF export.';
+      gifButton.disabled = !Object.values(rawImages).every(Boolean);
       setTimeout(() => { document.getElementById('drop-banner').style.opacity = '0'; }, 4500);
     }
 
@@ -674,6 +661,18 @@
     });
     document.getElementById('file-input').addEventListener('change', (e) => handleFiles(e.target.files));
 
+    // Snappy Asymmetric Head-Bop Easing Curve (fast attack into nod, smooth deceleration at peak)
+    function snappyBopCurve(beatFrac) {
+      const t = ((beatFrac % 1) + 1) % 1;
+      if (t < 0.28) {
+        const u = t / 0.28;
+        return Math.sin(u * Math.PI * 0.5) ** 1.35;
+      } else {
+        const u = (t - 0.28) / 0.72;
+        return Math.cos(u * Math.PI * 0.5) ** 1.7;
+      }
+    }
+
     function svgTransform(pivot, rotDeg = 0, tx = 0, ty = 0, sx = 1, sy = 1) {
       return `translate(${(pivot.x + tx).toFixed(2)}, ${(pivot.y + ty).toFixed(2)}) ` + `rotate(${rotDeg.toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) ` +
              `translate(${(-pivot.x).toFixed(2)},${(-pivot.y).toFixed(2)})`;
@@ -689,106 +688,74 @@
       };
     }
 
-    // Pointer tracking relative to head center
+    function bindRig(root) {
+      return Object.fromEntries([
+        'rig-legs', 'rig-torso', 'rig-head', 'rig-back-shoulder', 'rig-back-elbow',
+        'rig-front-shoulder', 'rig-front-elbow', 'ground-shadow'
+      ].map(id => [id, root.querySelector('#' + id)]));
+    }
+
     const svgStage = document.getElementById('rig-svg');
-    svgStage.addEventListener('pointerleave', () => { state.pointerX = state.pointerY = 0; });
-    svgStage.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const rect = svgStage.getBoundingClientRect();
+    const previewRig = bindRig(svgStage);
+
+    // Pointer tracking relative to head center
+    window.addEventListener('pointermove', (e) => {
+      const rect = document.getElementById('rig-svg').getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
       state.pointerX = Math.max(-1, Math.min(1, nx));
       state.pointerY = Math.max(-1, Math.min(1, ny));
     });
 
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    // Eight half-beat poses. Numbers are small on purpose: the camera pose is
-    // already an overhead reach, not an upright stance from which to fake a deep squat.
-    // Each pose is hip shift, hip drop, torso lean, racket forearm rotation.
-    const prepPoses = [
-      [ 0,  0,   0,  0], [-2,  2, -0.7,  2],
-      [-4,  4,  -1,  3], [-1,  2, -0.4, -1],
-      [ 4, -1, 1.1, -8], [ 5,  0,  1.5,-10],
-      [ 2,  2, 0.6, -4], [-1,  1, -0.4,  1]
-    ];
-    function samplePrep(beat) {
-      const cursor = (((beat % 4) + 4) % 4) * 2;
-      const i = Math.floor(cursor), t = cursor - i;
-      const at = (j) => prepPoses[(j + 8) % 8];
-      const [a,b,c,d] = [at(i-1),at(i),at(i+1),at(i+2)];
-      // Cyclic Catmull-Rom gives continuous speed, including at the loop seam.
-      return b.map((v,k) => {
-        const m = 0.5 * (c[k] - a[k]), n = 0.5 * (d[k] - v);
-        const t2 = t*t, t3 = t2*t;
-        return (2*t3-3*t2+1)*v + (t3-2*t2+t)*m + (3*t2-2*t3)*c[k] + (t3-t2)*n;
-      });
-    }
-
-    function groundedLegMatrix(shift, drop) {
-      const left = PIVOTS.leftSole, right = PIVOTS.rightSole, hip = PIVOTS.torso;
-      const slope = (right.y - left.y) / (right.x - left.x);
-      const intercept = left.y - slope * left.x;
-      const height = slope * hip.x + intercept - hip.y;
-      // Apply full displacement at the hip and zero at either shoe contact.
-      const x = shift / height, y = drop / height;
-      return [1 + x * slope, y * slope, -x, 1 - y, x * intercept, y * intercept];
-    }
-
     // Coordinated requestAnimationFrame Motion Engine
     let lastTime = performance.now();
     let beatAccum = 0;
     let fpsFrames = 0, fpsTimer = 0;
 
-    function bindRig(root) {
-      return Object.fromEntries([
-        'rig-legs', 'rig-torso', 'rig-head', 'rig-back-shoulder', 'rig-back-elbow',
-        'rig-front-shoulder', 'rig-front-elbow', 'shadow-left', 'shadow-right'
-      ].map(id => [id, root.querySelector('#' + id)]));
-    }
-
-    const previewRig = bindRig(svgStage);
-
+    // Shared with the detached GIF stage; preserves the original pose math.
     function renderPose(rig, beat, bop, sway, pointerX = 0, pointerY = 0) {
       const omega = beat * Math.PI * 2;
-      // Nearly rigid upper body avoids changing body proportions. At the waist,
-      // the lower plate follows the same position, but the shoes do not slide.
-      const [shift, drop, lean] = samplePrep(beat);
-      const torsoShiftX = shift * bop;
-      const torsoDropY = drop * bop;
-      const torsoTilt = lean * bop + pointerX * 0.65;
-      const torsoScaleX = 1, torsoScaleY = 1;
-      rig['rig-legs'].setAttribute('transform', 'matrix(' + groundedLegMatrix(torsoShiftX, torsoDropY).map(n => n.toFixed(6)).join(' ') + ')');
-      rig['rig-torso'].setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, torsoShiftX, torsoDropY));
-      rig['shadow-left'].setAttribute('opacity', (0.29 - 0.006 * torsoShiftX).toFixed(3));
-      rig['shadow-right'].setAttribute('opacity', (0.30 + 0.006 * torsoShiftX).toFixed(3));
+      // 1. Torso Bounce & Grounded Knee Flex
+      const torsoPulse = snappyBopCurve(beat);
+      const torsoDropY = torsoPulse * 11 * bop;
+      const torsoTilt = Math.sin(omega * 0.5) * 2.1 * bop + pointerX * 2.0;
+      const torsoScaleY = 1 - torsoPulse * 0.022 * bop;
+      const torsoScaleX = 1 + torsoPulse * 0.012 * bop;
 
-      // Keep the gaze up and the extended arm steady while the racket hand follows through.
-      const headNodDeg = 0.6 * bop * Math.sin(omega/2 - 0.7) - 0.48 * torsoTilt + pointerX * 3 + pointerY * 1.2;
-      const headBobY = 0.35 * bop * Math.sin(omega/2 - 0.7);
-      const headShiftX = pointerX;
+      const legScaleY = 1 - torsoPulse * 0.026 * bop;
+      const legScaleX = 1 + torsoPulse * 0.010 * bop;
+      rig['rig-legs'].setAttribute('transform', svgTransform(PIVOTS.ankles, 0, 0, 0, legScaleX, legScaleY));
+      rig['rig-torso'].setAttribute('transform', svgTransform(PIVOTS.torso, torsoTilt, 0, torsoDropY, torsoScaleX, torsoScaleY));
+      rig['ground-shadow'].setAttribute('rx', (145 + torsoPulse * 12 * bop).toFixed(1));
+
+      // 2. Snappy Head Bop (phase-lagged behind torso + optional cursor tracking)
+      const headPulse = snappyBopCurve(beat - 0.11);
+      const headNodDeg = headPulse * 8.5 * bop + pointerX * 9.5 + pointerY * 4.5;
+      const headBobY = headPulse * 5.0 * bop + pointerY * 3.0;
+      const headShiftX = pointerX * 4.5;
       rig['rig-head'].setAttribute('transform', svgTransform(PIVOTS.head, headNodDeg, headShiftX, headBobY));
 
-      const backShoulderDeg = (-0.5 * lean + 0.8 * Math.sin(omega/2 - 0.2)) * sway;
-      const backElbowDeg = 1.3 * Math.sin(omega/2 - 0.55) * sway;
-      const frontShoulderDeg = samplePrep(beat + 0.17)[3] * 0.28 * sway;
-      const frontElbowDeg = samplePrep(beat - 0.10)[3] * sway;
+      // 3. Natural Pendulum Arm Sway + Delayed Elbow Follow-Through
+      const backShoulderDeg = Math.sin(omega * 0.5 - 0.35) * 5.8 * sway - torsoPulse * 2.4 * bop;
+      const backElbowDeg = Math.sin(omega * 0.5 - 1.05) * 7.5 * sway;
       rig['rig-back-shoulder'].setAttribute('transform', svgTransform(PIVOTS.backShoulder, backShoulderDeg));
       rig['rig-back-elbow'].setAttribute('transform', svgTransform(PIVOTS.backElbow, backElbowDeg));
+
+      const frontShoulderDeg = Math.sin(omega * 0.5 + Math.PI - 0.3) * 6.4 * sway + torsoPulse * 2.0 * bop;
+      const frontElbowDeg = Math.sin(omega * 0.5 + Math.PI - 1.0) * 8.8 * sway;
       rig['rig-front-shoulder'].setAttribute('transform', svgTransform(PIVOTS.frontShoulder, frontShoulderDeg));
       rig['rig-front-elbow'].setAttribute('transform', svgTransform(PIVOTS.frontElbow, frontElbowDeg));
 
-      return { torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
+      return { torsoTilt, torsoDropY, torsoScaleX, torsoScaleY,
         headNodDeg, headShiftX, headBobY, backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg };
     }
 
     function animate(now) {
-      const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
       beatAccum += dt * (state.bpm / 60);
-      const motion = reducedMotion.matches ? 0 : 1;
-      const beat = motion ? beatAccum : 0;
-      const omega = beat * Math.PI * 2;
+      const omega = beatAccum * Math.PI * 2;
 
       // Smooth cursor damping
       const targetX = state.mouseFollow ? state.pointerX : 0;
@@ -796,17 +763,14 @@
       state.smoothPtrX += (targetX - state.smoothPtrX) * Math.min(1, dt * 8);
       state.smoothPtrY += (targetY - state.smoothPtrY) * Math.min(1, dt * 8);
 
-      const { torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
-        headNodDeg, headShiftX, headBobY, backShoulderDeg, backElbowDeg,
-        frontShoulderDeg, frontElbowDeg } = renderPose(
-          previewRig, beat, state.bop * motion, state.sway * motion,
-          state.smoothPtrX * motion, state.smoothPtrY * motion
-        );
+      const { torsoTilt, torsoDropY, torsoScaleX, torsoScaleY,
+        headNodDeg, headShiftX, headBobY, backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg } =
+        renderPose(previewRig, beatAccum, state.bop, state.sway, state.smoothPtrX, state.smoothPtrY);
 
       // Update Skeleton Debug View if enabled
       if (state.debug) {
         updateDebugSkeleton(
-          torsoTilt, torsoShiftX, torsoDropY, torsoScaleX, torsoScaleY,
+          torsoTilt, torsoDropY, torsoScaleX, torsoScaleY,
           headNodDeg, headShiftX, headBobY,
           backShoulderDeg, backElbowDeg, frontShoulderDeg, frontElbowDeg
         );
@@ -826,8 +790,8 @@
       requestAnimationFrame(animate);
     }
 
-    function updateDebugSkeleton(tRot, tX, tY, tSX, tSY, hRot, hX, hY, bsRot, beRot, fsRot, feRot) {
-      const inTorso = (pt) => transformPt(pt, PIVOTS.torso, tRot, tX, tY, tSX, tSY);
+    function updateDebugSkeleton(tRot, tY, tSX, tSY, hRot, hX, hY, bsRot, beRot, fsRot, feRot) {
+      const inTorso = (pt) => transformPt(pt, PIVOTS.torso, tRot, 0, tY, tSX, tSY);
 
       const pWaist = inTorso(PIVOTS.torso);
       const pNeck = inTorso(transformPt(PIVOTS.head, PIVOTS.head, hRot, hX, hY));
@@ -852,8 +816,8 @@
       setLine('bone-back-fore', pBE, pBH);
       setLine('bone-front-upper', pFS, pFE);
       setLine('bone-front-fore', pFE, pFH);
-      setLine('bone-leg-l', pWaist, PIVOTS.leftSole);
-      setLine('bone-leg-r', pWaist, PIVOTS.rightSole);
+      setLine('bone-leg-l', pWaist, { x: 225, y: 885 });
+      setLine('bone-leg-r', pWaist, { x: 385, y: 895 });
 
       const joints = [
         ['Waist', pWaist], ['Head Pivot', pNeck],
@@ -909,7 +873,8 @@
 
     async function exportGif() {
       const { bpm, bop, sway } = state;
-      const durationMs = 4 * 60000 / bpm;
+      const loopBeats = 2; // Arms and torso repeat every two beats in the original rig.
+      const durationMs = loopBeats * 60000 / bpm;
       const frames = Math.round(durationMs * 15 / 1000);
       const width = 450, height = 600;
       const stage = svgStage.cloneNode(true);
@@ -936,7 +901,7 @@
       let palette;
       for (let i = 0; i < frames; i++) {
         gifButton.textContent = 'Making GIF ' + Math.round(i / frames * 100) + '%';
-        renderPose(rig, i * 4 / frames, bop, sway);
+        renderPose(rig, i * loopBeats / frames, bop, sway);
         const frameUrl = URL.createObjectURL(new Blob([xml.serializeToString(stage)], { type: 'image/svg+xml;charset=utf-8' }));
         try {
           const frame = new Image();
